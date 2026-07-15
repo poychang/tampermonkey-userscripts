@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         AI Sites: Auto Continue on Intercept Page
-// @version      1.0.3
+// @version      1.0.4
 // @description  在 AI 網站被導向攔截頁且網址含 _sm_nck=1 時，自動點擊 Continue
 // @license      MIT
 // @homepage     https://blog.poychang.net/
@@ -9,8 +9,9 @@
 // @source       https://github.com/poychang/tampermonkey-userscripts/raw/main/src/AutoContinueOnAIInterceptPage.user.js
 // @namespace    https://github.com/poychang/tampermonkey-userscripts/raw/main/src/AutoContinueOnAIInterceptPage.user.js
 // @match        *://chatgpt.com/*
-// @match        *://copilot.microsoft.com/*
 // @match        *://*.chatgpt.site/*
+// @match        *://*.openai.com/*
+// @match        *://copilot.microsoft.com/*
 // @author       Poy Chang
 // @run-at       document-idle
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=openai.com
