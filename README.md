@@ -22,8 +22,7 @@
 
 | 安裝                                                                                                       | 腳本名稱                                 | 用途簡介                                                              |
 | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------- |
-| [📥](https://github.com/poychang/tampermonkey-userscripts/raw/main/src/AutoContinueOnChatGPT.user.js) | ChatGPT: Auto Continue on Intercept Page | 當 ChatGPT 被導向攔截頁且網址包含 `_sm_nck=1` 時，自動點擊 Continue。 |
-| [📥](https://github.com/poychang/tampermonkey-userscripts/raw/main/src/AutoContinueOnCopilot.user.js) | Copilot: Auto Continue on Intercept Page | 當 Copilot 被導向攔截頁且網址包含 `_sm_nck=1` 時，自動點擊 Continue。 |
+| [📥](https://github.com/poychang/tampermonkey-userscripts/raw/main/src/AutoContinueOnAIInterceptPage.user.js) | AI Sites: Auto Continue on Intercept Page | 當 AI 網站被導向攔截頁且網址包含 `_sm_nck=1` 時，自動點擊 Continue。 |
 
 ## 相關連結
 
