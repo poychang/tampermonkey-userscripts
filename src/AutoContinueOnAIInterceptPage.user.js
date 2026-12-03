@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         AI Sites: Auto Continue on Intercept Page
-// @version      1.0.5
+// @version      1.0.6
 // @description  在 AI 網站被導向攔截頁且網址含 _sm_nck=1 時，自動點擊 Continue
 // @license      MIT
 // @homepage     https://blog.poychang.net/
@@ -21,43 +21,67 @@
 (function () {
     "use strict";
 
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("_sm_nck") !== "1") {
+    const LOG_PREFIX = "[AutoContinue]";
+    const TIMEOUT_MS = 15000;
+
+    if (new URLSearchParams(window.location.search).get("_sm_nck") !== "1") {
         return;
     }
 
-    function clickContinueButton() {
-        const continueButton = document.querySelector(
-            'input.btn[type="submit"][value="Continue" i], input[type="submit"][value="Continue" i], button[type="submit"]'
-        );
+    function getLabel(element) {
+        return (element instanceof HTMLInputElement ? element.value : element.textContent)
+            .trim()
+            .toLowerCase();
+    }
+
+    function findContinueButton() {
+        return Array.from(
+            document.querySelectorAll('input[type="submit"], input[type="button"], button')
+        ).find((element) => !element.matches(":disabled") && getLabel(element) === "continue");
+    }
+
+    let clicked = false;
+    function tryClickContinueButton() {
+        if (clicked) {
+            return true;
+        }
+
+        const continueButton = findContinueButton();
         if (!continueButton) {
             return false;
         }
 
-        if (continueButton.tagName === "BUTTON" && continueButton.textContent?.trim().toLowerCase() !== "continue") {
-            return false;
-        }
-
+        clicked = true;
+        console.log(`${LOG_PREFIX} Click Continue`);
         continueButton.click();
         return true;
     }
 
-    if (clickContinueButton()) {
+    if (tryClickContinueButton()) {
         return;
     }
 
     const observer = new MutationObserver(() => {
-        if (clickContinueButton()) {
-            observer.disconnect();
+        if (tryClickContinueButton()) {
+            stopWaiting();
         }
     });
+
+    const timeout = setTimeout(() => {
+        stopWaiting();
+        console.warn(`${LOG_PREFIX} Continue button not found within ${TIMEOUT_MS / 1000}s`);
+    }, TIMEOUT_MS);
+
+    function stopWaiting() {
+        observer.disconnect();
+        clearTimeout(timeout);
+    }
 
     observer.observe(document.documentElement, {
         childList: true,
         subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["disabled", "value"],
     });
-
-    setTimeout(() => {
-        observer.disconnect();
-    }, 10000);
 })();
