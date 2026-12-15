@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ChatGPT Card to PNG
 // @namespace    https://chatgpt.com/
-// @version      1.0.2
-// @description  Export a hovered ChatGPT card or a manually selected DOM element as PNG.
+// @version      1.0.3
+// @description  Export a hovered ChatGPT card/box or a manually selected DOM element as a transparent PNG.
 // @license      MIT
 // @homepage     https://blog.poychang.net/
 // @homepageURL  https://blog.poychang.net/
@@ -26,7 +26,8 @@
         pixelRatio: 3,
         maxPixels: 32_000_000,
         maxDimension: 8192,
-        transparent: false,
+        // Remove the selected root background, but preserve child backgrounds.
+        transparent: true,
     };
 
     let target = null;
@@ -273,6 +274,11 @@
             // These overrides affect the exported clone only. The SVG viewport
             // starts at (0, 0), so margins and original offsets must not move it.
             style: {
+                // Only the root clone is affected; child backgrounds are retained.
+                ...(CONFIG.transparent ? {
+                    backgroundColor: 'transparent',
+                    backgroundImage: 'none',
+                } : {}),
                 boxSizing: 'border-box',
                 width: `${width}px`, height: `${height}px`,
                 minWidth: '0px', minHeight: '0px',
@@ -318,6 +324,8 @@
             console.debug('[ChatGPT Card to PNG] Capture:', {
                 component: element.getAttribute('data-d-component'),
                 width, height, ratio, outputWidth: canvas.width, outputHeight: canvas.height,
+                transparent: CONFIG.transparent,
+                originalBackgroundColor: geometry.css.backgroundColor,
                 originalBoxSizing: geometry.css.boxSizing,
                 originalMarginTop: geometry.css.marginTop,
                 originalPaddingTop: geometry.css.paddingTop,
@@ -332,7 +340,7 @@
                 ctx.restore();
             }
             download(await canvasBlob(canvas), name);
-            notify(`已觸發下載：${canvas.width} × ${canvas.height} PNG`);
+            notify(`已觸發下載：${canvas.width} × ${canvas.height} ${CONFIG.transparent ? '透明 PNG' : 'PNG'}`);
         } catch (error) {
             console.error('[ChatGPT Card to PNG]', error);
             notify(`匯出失敗：${error?.message || error}`);
