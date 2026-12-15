@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT Card to PNG
 // @namespace    https://chatgpt.com/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Export a hovered ChatGPT card or a manually selected DOM element as PNG.
 // @license      MIT
 // @homepage     https://blog.poychang.net/
@@ -13,6 +13,7 @@
 // @match        https://chat.openai.com/*
 // @require      https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.min.js
 // @grant        GM_registerMenuCommand
+// @grant        GM.registerMenuCommand
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -130,14 +131,34 @@
     window.addEventListener('scroll', position, { capture: true, passive: true });
     window.addEventListener('resize', position, { passive: true });
 
-    GM_registerMenuCommand('選取任意網頁元素並下載 PNG', () => {
+    function startPicking() {
         if (busy) return;
         hide();
         picking = true;
-        notify('移動滑鼠選取元素，點擊下載；Esc 取消。');
-    });
+        notify('移動滑鼠選取元素，點擊元素下載；Esc 取消。');
+    }
+
+    // The menu is optional: do not interrupt initialization if unavailable.
+    const menuLabel = '選取任意網頁元素並下載 PNG (Alt+Shift+P)';
+    try {
+        if (typeof GM_registerMenuCommand === 'function') {
+            GM_registerMenuCommand(menuLabel, startPicking);
+        } else if (typeof GM !== 'undefined' && typeof GM.registerMenuCommand === 'function') {
+            Promise.resolve(GM.registerMenuCommand(menuLabel, startPicking))
+                .catch(error => console.warn('[ChatGPT Card to PNG] Menu unavailable:', error));
+        }
+    } catch (error) {
+        console.warn('[ChatGPT Card to PNG] Menu unavailable:', error);
+    }
 
     document.addEventListener('keydown', (event) => {
+        if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey &&
+            event.code === 'KeyP' && !event.repeat && !event.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            startPicking();
+            return;
+        }
         if (event.key === 'Escape' && picking) {
             picking = false;
             hide();
