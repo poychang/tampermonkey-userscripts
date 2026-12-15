@@ -404,7 +404,7 @@
             }
             const result = clearEdgeBackground(canvas);
             if (result) console.debug('[ChatGPT Card to PNG] Edge cleanup:', result);
-            download(await canvasBlob(canvas), name.replace(/\.png$/, '-transparent.png'));
+            download(await canvasBlob(canvas), name);
             const detail = result.removed ? `；移除 ${result.removed.toLocaleString()} 像素（${result.color}）` : `；${result.reason || '無底色可移除'}`;
             notify(`已觸發下載：${canvas.width} × ${canvas.height} PNG${detail}`);
         } catch (error) {
