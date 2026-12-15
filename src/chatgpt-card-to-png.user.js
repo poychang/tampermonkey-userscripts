@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT Card to PNG
 // @namespace    https://chatgpt.com/
-// @version      1.0.1
+// @version      1.0.2
 // @description  Export a hovered ChatGPT card or a manually selected DOM element as PNG.
 // @license      MIT
 // @homepage     https://blog.poychang.net/
@@ -22,7 +22,7 @@
     'use strict';
 
     const CONFIG = {
-        selector: '[data-d-component="card"]',
+        selector: '[data-d-component="card"], [data-d-component="box"]',
         pixelRatio: 3,
         maxPixels: 32_000_000,
         maxDimension: 8192,
@@ -54,7 +54,7 @@
                 box-shadow:0 3px 12px #0004; display:none; pointer-events:none; }
         </style>
         <div id="outline"></div>
-        <div id="toolbar"><button type="button" id="download">下載 PNG</button></div>
+        <div id="toolbar"><button type="button" id="download" title="Shift + 移動滑鼠：選取內層元件">下載 PNG</button></div>
         <div id="toast" role="status"></div>`;
 
     const outline = shadow.getElementById('outline');
@@ -108,14 +108,34 @@
         }, 180);
     }
 
-    // Event delegation also handles cards that appear after the page loads.
+    // Prefer the enclosing card; otherwise select the outermost box in the
+    // same component branch. Shift+hover lets you select the nearest box/card.
+    function findComponent(element, innermost = false) {
+        const nearest = element.closest(CONFIG.selector);
+        if (!nearest || innermost || nearest.getAttribute('data-d-component') === 'card') return nearest;
+        const boundary = nearest.closest('[data-message-author-role], [data-testid^="conversation-turn-"]');
+        let outer = nearest;
+        for (let parent = nearest.parentElement; parent && parent !== boundary;
+            parent = parent.parentElement) {
+            if (parent === document.body || parent === document.documentElement) break;
+            if (parent.matches(CONFIG.selector)) {
+                if (parent.getAttribute('data-d-component') === 'card') return parent;
+                outer = parent;
+            }
+            // Don't walk through unrelated enclosing component groups.
+            else if (parent.hasAttribute('data-d-component')) break;
+        }
+        return outer;
+    }
+
+    // Event delegation also handles components that appear after the page loads.
     document.addEventListener('pointermove', (event) => {
         if (busy || event.composedPath().includes(host)) return;
         const el = event.target;
         if (!(el instanceof Element)) return;
         const candidate = picking
             ? (el instanceof HTMLElement ? el : el.closest('svg')?.parentElement)
-            : el.closest(CONFIG.selector);
+            : findComponent(el, event.shiftKey);
         if (candidate instanceof HTMLElement && candidate !== document.body && candidate !== document.documentElement) {
             clearTimeout(hideTimer);
             choose(candidate);
@@ -223,6 +243,54 @@
         });
     }
 
+    function getCaptureGeometry(element) {
+        const rect = element.getBoundingClientRect();
+        const css = getComputedStyle(element);
+        const px = value => Number.parseFloat(value) || 0;
+        // Computed width/height describe the untransformed layout. Convert
+        // content-box to border-box before passing sizes to html-to-image.
+        const horizontal = px(css.paddingLeft) + px(css.paddingRight) +
+            px(css.borderLeftWidth) + px(css.borderRightWidth);
+        const vertical = px(css.paddingTop) + px(css.paddingBottom) +
+            px(css.borderTopWidth) + px(css.borderBottomWidth);
+        const layoutWidth = Number.parseFloat(css.width);
+        const layoutHeight = Number.parseFloat(css.height);
+        const contentBox = css.boxSizing !== 'border-box';
+        const width = Math.ceil(Number.isFinite(layoutWidth) && css.display !== 'inline'
+            ? layoutWidth + (contentBox ? horizontal : 0) : element.offsetWidth || rect.width);
+        const height = Math.ceil(Number.isFinite(layoutHeight) && css.display !== 'inline'
+            ? layoutHeight + (contentBox ? vertical : 0) : element.offsetHeight || rect.height);
+        return { width, height, css };
+    }
+
+    function captureOptions(geometry, pixelRatio) {
+        const { width, height, css } = geometry;
+        return {
+            width, height, pixelRatio,
+            filter: node => node !== host,
+            cacheBust: false,
+            preferredFontFormat: 'woff2',
+            // These overrides affect the exported clone only. The SVG viewport
+            // starts at (0, 0), so margins and original offsets must not move it.
+            style: {
+                boxSizing: 'border-box',
+                width: `${width}px`, height: `${height}px`,
+                minWidth: '0px', minHeight: '0px',
+                maxWidth: 'none', maxHeight: 'none',
+                inlineSize: css.writingMode.startsWith('horizontal') ? `${width}px` : `${height}px`,
+                blockSize: css.writingMode.startsWith('horizontal') ? `${height}px` : `${width}px`,
+                minInlineSize: '0px', minBlockSize: '0px',
+                maxInlineSize: 'none', maxBlockSize: 'none',
+                margin: '0px', marginBlock: '0px', marginInline: '0px',
+                position: 'relative', inset: 'auto', insetBlock: 'auto', insetInline: 'auto',
+                top: 'auto', right: 'auto', bottom: 'auto', left: 'auto',
+                transform: 'none', translate: 'none', rotate: 'none', scale: 'none',
+                float: 'none', flex: 'none', alignSelf: 'auto', justifySelf: 'auto',
+                ...(css.display === 'inline' ? { display: 'inline-block' } : {}),
+            },
+        };
+    }
+
     async function capture(element) {
         if (busy || !element.isConnected) return;
         busy = true;
@@ -237,17 +305,22 @@
             if (document.fonts) {
                 await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))]);
             }
-            const r = element.getBoundingClientRect();
-            if (!r.width || !r.height) throw new Error('選取元素沒有可見尺寸');
+            const geometry = getCaptureGeometry(element);
+            const { width, height } = geometry;
+            if (!width || !height) throw new Error('選取元素沒有可見尺寸');
             const ratio = Math.min(CONFIG.pixelRatio,
-                CONFIG.maxDimension / Math.max(r.width, r.height),
-                Math.sqrt(CONFIG.maxPixels / (r.width * r.height)));
+                CONFIG.maxDimension / Math.max(width, height),
+                Math.sqrt(CONFIG.maxPixels / (width * height)));
             const background = CONFIG.transparent ? null : getBackground(element);
             const name = filename(element);
-            const canvas = await htmlToImage.toCanvas(element, {
-                pixelRatio: ratio,
-                cacheBust: false,
-                preferredFontFormat: 'woff2',
+            const options = captureOptions(geometry, ratio);
+            const canvas = await htmlToImage.toCanvas(element, options);
+            console.debug('[ChatGPT Card to PNG] Capture:', {
+                component: element.getAttribute('data-d-component'),
+                width, height, ratio, outputWidth: canvas.width, outputHeight: canvas.height,
+                originalBoxSizing: geometry.css.boxSizing,
+                originalMarginTop: geometry.css.marginTop,
+                originalPaddingTop: geometry.css.paddingTop,
             });
             if (!canvas.width || !canvas.height) throw new Error('輸出圖片尺寸為零');
             if (background) {
