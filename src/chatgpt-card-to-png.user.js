@@ -1,0 +1,252 @@
+// ==UserScript==
+// @name         ChatGPT Card to PNG
+// @namespace    https://chatgpt.com/
+// @version      1.0.0
+// @description  Export a hovered ChatGPT card or a manually selected DOM element as PNG.
+// @license      MIT
+// @homepage     https://blog.poychang.net/
+// @homepageURL  https://blog.poychang.net/
+// @website      https://www.facebook.com/poychang.tech
+// @source       https://github.com/poychang/tampermonkey-userscripts/raw/main/src/chatgpt-card-to-png.user.js
+// @namespace    https://github.com/poychang/tampermonkey-userscripts/raw/main/src/chatgpt-card-to-png.user.js
+// @match        https://chatgpt.com/*
+// @match        https://chat.openai.com/*
+// @require      https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.min.js
+// @grant        GM_registerMenuCommand
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const CONFIG = {
+        selector: '[data-d-component="card"]',
+        pixelRatio: 3,
+        maxPixels: 32_000_000,
+        maxDimension: 8192,
+        transparent: false,
+    };
+
+    let target = null;
+    let picking = false;
+    let busy = false;
+    let hideTimer;
+
+    // Keep the controls outside the captured element and isolate their styles.
+    const host = document.createElement('div');
+    host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;';
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+        <style>
+            #outline { position:fixed; display:none; border:2px solid #10a37f;
+                border-radius:8px; box-sizing:border-box; pointer-events:none; }
+            #toolbar { position:fixed; display:none; pointer-events:auto; }
+            button { font:600 12px/1.4 system-ui,sans-serif; color:#fff;
+                background:#087e63; border:1px solid #ffffff44; border-radius:7px;
+                padding:6px 10px; cursor:pointer; box-shadow:0 2px 8px #0003; }
+            button:disabled { opacity:.7; cursor:wait; }
+            #toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%);
+                max-width:85vw; padding:10px 16px; border-radius:8px;
+                background:#222; color:#fff; font:13px/1.5 system-ui,sans-serif;
+                box-shadow:0 3px 12px #0004; display:none; pointer-events:none; }
+        </style>
+        <div id="outline"></div>
+        <div id="toolbar"><button type="button" id="download">下載 PNG</button></div>
+        <div id="toast" role="status"></div>`;
+
+    const outline = shadow.getElementById('outline');
+    const toolbar = shadow.getElementById('toolbar');
+    const button = shadow.getElementById('download');
+    const toast = shadow.getElementById('toast');
+    let toastTimer;
+
+    function notify(message) {
+        clearTimeout(toastTimer);
+        toast.textContent = message;
+        toast.style.display = 'block';
+        toastTimer = setTimeout(() => { toast.style.display = 'none'; }, 4500);
+    }
+
+    function hide() {
+        target = null;
+        outline.style.display = 'none';
+        toolbar.style.display = 'none';
+    }
+
+    function position() {
+        if (!target?.isConnected) { hide(); return; }
+        const r = target.getBoundingClientRect();
+        if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight ||
+            r.right <= 0 || r.left >= innerWidth) {
+            outline.style.display = toolbar.style.display = 'none';
+            return;
+        }
+        Object.assign(outline.style, {
+            display: 'block', left: `${r.left}px`, top: `${r.top}px`,
+            width: `${r.width}px`, height: `${r.height}px`,
+        });
+        toolbar.style.display = picking ? 'none' : 'block';
+        if (!picking) {
+            const w = toolbar.offsetWidth;
+            toolbar.style.left = `${Math.max(4, Math.min(r.right - w - 6, innerWidth - w - 4))}px`;
+            toolbar.style.top = `${Math.max(4, Math.min(r.top + 6, innerHeight - toolbar.offsetHeight - 4))}px`;
+        }
+    }
+
+    function choose(element) {
+        if (element !== target) target = element;
+        position();
+    }
+
+    function scheduleHide() {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+            if (!busy && !picking && !toolbar.matches(':hover') && !target?.matches(':hover')) hide();
+        }, 180);
+    }
+
+    // Event delegation also handles cards that appear after the page loads.
+    document.addEventListener('pointermove', (event) => {
+        if (busy || event.composedPath().includes(host)) return;
+        const el = event.target;
+        if (!(el instanceof Element)) return;
+        const candidate = picking
+            ? (el instanceof HTMLElement ? el : el.closest('svg')?.parentElement)
+            : el.closest(CONFIG.selector);
+        if (candidate instanceof HTMLElement && candidate !== document.body && candidate !== document.documentElement) {
+            clearTimeout(hideTimer);
+            choose(candidate);
+        } else if (!picking) {
+            scheduleHide();
+        } else {
+            hide();
+        }
+    }, { passive: true });
+
+    toolbar.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+    toolbar.addEventListener('pointerleave', scheduleHide);
+    window.addEventListener('scroll', position, { capture: true, passive: true });
+    window.addEventListener('resize', position, { passive: true });
+
+    GM_registerMenuCommand('選取任意網頁元素並下載 PNG', () => {
+        if (busy) return;
+        hide();
+        picking = true;
+        notify('移動滑鼠選取元素，點擊下載；Esc 取消。');
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && picking) {
+            picking = false;
+            hide();
+            notify('已取消選取');
+        }
+    }, true);
+
+    document.addEventListener('click', (event) => {
+        if (!picking || event.composedPath().includes(host)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const selected = target;
+        picking = false;
+        if (selected?.isConnected) void capture(selected);
+        else hide();
+    }, true);
+
+    button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (target) void capture(target);
+    });
+
+    function getBackground(element) {
+        // Composite behind the exported card, rather than modifying its CSS.
+        // Use the nearest opaque ancestor color; fall back to the page theme.
+        const ctx = document.createElement('canvas').getContext('2d');
+        const isDark = getComputedStyle(document.documentElement).colorScheme.includes('dark') &&
+            !getComputedStyle(document.documentElement).colorScheme.includes('light');
+        for (let node = element.parentElement; node; node = node.parentElement) {
+            const color = getComputedStyle(node).backgroundColor;
+            if (!color || color === 'transparent') continue;
+            // Canvas normalizes modern CSS colors and lets us inspect opacity.
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = 'transparent';
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            if (ctx.getImageData(0, 0, 1, 1).data[3] === 255) return color;
+        }
+        return isDark || document.documentElement.classList.contains('dark') ? '#212121' : '#ffffff';
+    }
+
+    function filename(element) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const kind = (element.getAttribute('data-d-component') || 'element').replace(/[^a-z0-9_-]/gi, '-');
+        return `chatgpt-${kind}-${stamp}.png`;
+    }
+
+    function download(blob, name) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    }
+
+    function canvasBlob(canvas) {
+        return new Promise((resolve, reject) => {
+            canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG 編碼失敗')), 'image/png');
+        });
+    }
+
+    async function capture(element) {
+        if (busy || !element.isConnected) return;
+        busy = true;
+        clearTimeout(hideTimer);
+        button.disabled = true;
+        button.textContent = '處理中…';
+        outline.style.display = toolbar.style.display = 'none';
+        try {
+            if (typeof htmlToImage === 'undefined' || typeof htmlToImage.toCanvas !== 'function') {
+                throw new Error('html-to-image 未載入，請檢查 Tampermonkey 的 @require 設定');
+            }
+            if (document.fonts) {
+                await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))]);
+            }
+            const r = element.getBoundingClientRect();
+            if (!r.width || !r.height) throw new Error('選取元素沒有可見尺寸');
+            const ratio = Math.min(CONFIG.pixelRatio,
+                CONFIG.maxDimension / Math.max(r.width, r.height),
+                Math.sqrt(CONFIG.maxPixels / (r.width * r.height)));
+            const background = CONFIG.transparent ? null : getBackground(element);
+            const name = filename(element);
+            const canvas = await htmlToImage.toCanvas(element, {
+                pixelRatio: ratio,
+                cacheBust: false,
+                preferredFontFormat: 'woff2',
+            });
+            if (!canvas.width || !canvas.height) throw new Error('輸出圖片尺寸為零');
+            if (background) {
+                const ctx = canvas.getContext('2d');
+                ctx.save();
+                ctx.globalCompositeOperation = 'destination-over';
+                ctx.fillStyle = background;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.restore();
+            }
+            download(await canvasBlob(canvas), name);
+            notify(`已觸發下載：${canvas.width} × ${canvas.height} PNG`);
+        } catch (error) {
+            console.error('[ChatGPT Card to PNG]', error);
+            notify(`匯出失敗：${error?.message || error}`);
+        } finally {
+            busy = false;
+            button.disabled = false;
+            button.textContent = '下載 PNG';
+            hide();
+        }
+    }
+})();
