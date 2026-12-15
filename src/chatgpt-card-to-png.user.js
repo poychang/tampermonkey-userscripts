@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ChatGPT Card to PNG
 // @namespace    https://chatgpt.com/
-// @version      1.0.3
-// @description  Export a hovered ChatGPT card/box or a manually selected DOM element as a transparent PNG.
+// @version      1.0.5
+// @description  Export a hovered ChatGPT card/box or a manually selected DOM element as a transparent PNG, automatically removing edge-connected background pixels.
 // @license      MIT
 // @homepage     https://blog.poychang.net/
 // @homepageURL  https://blog.poychang.net/
@@ -44,7 +44,7 @@
         <style>
             #outline { position:fixed; display:none; border:2px solid #10a37f;
                 border-radius:8px; box-sizing:border-box; pointer-events:none; }
-            #toolbar { position:fixed; display:none; pointer-events:auto; }
+            #toolbar { position:fixed; display:none; pointer-events:auto; gap:4px; }
             button { font:600 12px/1.4 system-ui,sans-serif; color:#fff;
                 background:#087e63; border:1px solid #ffffff44; border-radius:7px;
                 padding:6px 10px; cursor:pointer; box-shadow:0 2px 8px #0003; }
@@ -89,7 +89,7 @@
             display: 'block', left: `${r.left}px`, top: `${r.top}px`,
             width: `${r.width}px`, height: `${r.height}px`,
         });
-        toolbar.style.display = picking ? 'none' : 'block';
+        toolbar.style.display = picking ? 'none' : 'flex';
         if (!picking) {
             const w = toolbar.offsetWidth;
             toolbar.style.left = `${Math.max(4, Math.min(r.right - w - 6, innerWidth - w - 4))}px`;
@@ -201,6 +201,69 @@
         event.stopPropagation();
         if (target) void capture(target);
     });
+
+    // Only remove fully opaque pixels of a single exact RGB color that
+    // appears in at least two corners and is connected to the image edge.
+    // Scanline flood fill avoids allocating a full-image visited/queue array.
+    function clearEdgeBackground(canvas) {
+        const w = canvas.width, h = canvas.height;
+        const ctx = canvas.getContext('2d');
+        const img = ctx.getImageData(0, 0, w, h);
+        const data = img.data;
+        const corners = [...new Set([0, w - 1, (h - 1) * w, w * h - 1])];
+        const counts = new Map();
+        for (const pixel of corners) {
+            const i = pixel * 4;
+            if (data[i + 3] !== 255) continue;
+            const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+            counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+        if (!ranked.length || ranked[0][1] < 2 || ranked[1]?.[1] === ranked[0][1]) {
+            return { removed: 0, reason: '找不到明確的共同角落底色' };
+        }
+        const color = ranked[0][0];
+        const r = color >> 16, g = (color >> 8) & 255, b = color & 255;
+        const matches = (p) => {
+            const i = p * 4;
+            return data[i + 3] === 255 && data[i] === r && data[i + 1] === g && data[i + 2] === b;
+        };
+        let removed = 0;
+        const stack = [];
+        function fill(seed) {
+            if (!matches(seed)) return;
+            stack.push(seed);
+            while (stack.length) {
+                const p = stack.pop();
+                if (!matches(p)) continue;
+                const y = Math.floor(p / w), base = y * w;
+                let left = p % w, right = left;
+                while (left > 0 && matches(base + left - 1)) left--;
+                while (right + 1 < w && matches(base + right + 1)) right++;
+                for (let x = left; x <= right; x++) {
+                    data[(base + x) * 4 + 3] = 0;
+                    removed++;
+                }
+                for (const ny of [y - 1, y + 1]) {
+                    if (ny < 0 || ny >= h) continue;
+                    const nb = ny * w;
+                    let inRun = false;
+                    for (let x = left; x <= right; x++) {
+                        if (matches(nb + x)) {
+                            if (!inRun) stack.push(nb + x);
+                            inRun = true;
+                        } else inRun = false;
+                    }
+                }
+            }
+        }
+        for (let x = 0; x < w; x++) { fill(x); fill((h - 1) * w + x); }
+        for (let y = 1; y + 1 < h; y++) { fill(y * w); fill(y * w + w - 1); }
+        // A fully uniform image would become empty; keep it unchanged.
+        if (removed === w * h) return { removed: 0, reason: '整張圖片皆為同一底色，未修改' };
+        if (removed) ctx.putImageData(img, 0, 0);
+        return { removed, color: '#' + color.toString(16).padStart(6, '0') };
+    }
 
     function getBackground(element) {
         // Composite behind the exported card, rather than modifying its CSS.
@@ -339,8 +402,11 @@
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
                 ctx.restore();
             }
-            download(await canvasBlob(canvas), name);
-            notify(`已觸發下載：${canvas.width} × ${canvas.height} ${CONFIG.transparent ? '透明 PNG' : 'PNG'}`);
+            const result = clearEdgeBackground(canvas);
+            if (result) console.debug('[ChatGPT Card to PNG] Edge cleanup:', result);
+            download(await canvasBlob(canvas), name.replace(/\.png$/, '-transparent.png'));
+            const detail = result.removed ? `；移除 ${result.removed.toLocaleString()} 像素（${result.color}）` : `；${result.reason || '無底色可移除'}`;
+            notify(`已觸發下載：${canvas.width} × ${canvas.height} PNG${detail}`);
         } catch (error) {
             console.error('[ChatGPT Card to PNG]', error);
             notify(`匯出失敗：${error?.message || error}`);
